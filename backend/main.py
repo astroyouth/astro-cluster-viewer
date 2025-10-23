@@ -144,15 +144,50 @@ def _simbad_suggest_tap(term: str, limit: int = MAX_SUGGEST) -> List[Dict[str, A
 
     return uniq[:limit]
 
+import json
+
+# Load once at startup
+with open("cluster_lists.json") as f:
+    CLUSTER_LISTS = json.load(f)
+
 @app.get("/api/search-targets")
-def search_targets(q: str = Query(..., min_length=2), limit: int = 20):
-    if not q or len(q.strip()) < 2:
+def search_targets(q: str = Query(..., min_length=2), limit: int = 50):
+    q = q.strip()
+    if not q or len(q) < 2:
         return {"items": []}
-    try:
-        items = _simbad_suggest_tap(q, limit=min(limit, MAX_SUGGEST))
-        return {"items": items}
-    except Exception:
-        return {"items": []}
+
+    q_lower = q.lower()
+    results: list[dict[str, str]] = []
+
+    # --- 1) Search all cluster categories ---
+    for group_name, clusters in CLUSTER_LISTS.items():
+        for c in clusters:
+            name = c.get("name", "")
+            aka = c.get("aka", "")
+            if q_lower in name.lower() or (aka and q_lower in aka.lower()):
+                results.append({
+                    "name": name,
+                    "otype": c.get("type", group_name),
+                })
+
+    # --- 2) Fallback: also try Simbad TAP if nothing local matched ---
+    if not results:
+        try:
+            remote = _simbad_suggest_tap(q, limit=min(limit, MAX_SUGGEST))
+            results.extend(remote)
+        except Exception:
+            pass
+
+    # --- 3) Deduplicate by name, keep order ---
+    seen = set()
+    uniq = []
+    for r in results:
+        nm = r["name"]
+        if nm not in seen:
+            seen.add(nm)
+            uniq.append(r)
+
+    return {"items": uniq[:limit]}
 
 # --- JSON sanitizers -----------------------------------------------------------
 
@@ -217,13 +252,11 @@ def deep_sanitize(obj):
 
 def table_to_records_astropy(tbl, keep=None, limit=None):
     """
-    Convert an astropy Table to list[dict]. If limit is a positive int, trim;
-    otherwise do not trim at all.
+    Convert an astropy Table to list[dict]. Replace NaN/Inf/masked with None.
     """
     if tbl is None:
         return []
 
-    # Only trim when limit > 0
     if isinstance(limit, int) and limit > 0:
         tbl = tbl[:limit]
 
@@ -237,18 +270,26 @@ def table_to_records_astropy(tbl, keep=None, limit=None):
                 v = tbl[c][i]
             except Exception:
                 v = None
-            # numpy/astropy conversion & NaN/Inf handling
-            try:
-                if hasattr(v, "item"):
-                    v = v.item()
-            except Exception:
-                pass
-            if isinstance(v, float):
-                if v != v or v in (float("inf"), float("-inf")):
-                    v = None
+
+            # Handle masked, NaN, Inf properly
+            import numpy as np
+            if v is None or (hasattr(v, "mask") and getattr(v, "mask", False)):
+                v = None
+            else:
+                try:
+                    if hasattr(v, "item"):
+                        v = v.item()
+                except Exception:
+                    pass
+
+                if isinstance(v, float):
+                    if np.isnan(v) or np.isinf(v):
+                        v = None
+
             r[c] = v
         out.append(r)
     return out
+
 
 
 
@@ -258,33 +299,40 @@ def table_to_records_astropy(tbl, keep=None, limit=None):
 @app.get("/api/gaia-cone")
 def gaia_cone(
     name: str,
+    ra: Optional[float] = Query(None),
+    dec: Optional[float] = Query(None),
     radius_arcmin: float = Query(10.0, gt=0.0, le=120.0),
-    limit: int = Query(0, ge=0, le=200000),  # 0 => unlimited
+    limit: int = Query(0, ge=0, le=200000),
 ):
-    # 1) Resolve target name
-    try:
-        coord = SkyCoord.from_name(name)
-    except Exception as e:
-        raise HTTPException(status_code=404, detail=f"Could not resolve '{name}': {e}")
+    # 1) Resolve coordinates if provided
+    if ra is not None and dec is not None:
+        coord = SkyCoord(ra=ra, dec=dec, unit=(u.deg, u.deg), frame="icrs")
+    else:
+        # Try local list first
+        local = resolve_target_local(name)
+        if local:
+            coord = SkyCoord(ra=local[0], dec=local[1], unit=(u.deg, u.deg), frame="icrs")
+        else:
+            try:
+                coord = SkyCoord.from_name(name)
+            except Exception as e:
+                raise HTTPException(status_code=404, detail=f"Could not resolve '{name}': {e}")
 
     Gaia.TIMEOUT = 60
-    Gaia.ROW_LIMIT = -1  # allow server to return full set; we may trim client-side
+    Gaia.ROW_LIMIT = -1
 
-    # 2) Try cone-search
     tbl = None
     cone_err = None
     try:
         job = Gaia.cone_search_async(coord, radius=radius_arcmin * u.arcmin)
         tbl = job.get_results()
     except Exception as e:
-        cone_err = e  # stash error in case fallback also fails
+        cone_err = e
 
-    # 3) Fallback via ADQL with optional TOP
     if tbl is None:
         try:
             radius_deg = (radius_arcmin * u.arcmin).to(u.deg).value
             top_clause = "" if limit <= 0 else f"TOP {limit}"
-            # (space after SELECT is fine with/without TOP)
             adql = f"""
                 SELECT {top_clause}
                     source_id, ra, dec, phot_g_mean_mag, bp_rp,
@@ -301,7 +349,6 @@ def gaia_cone(
             msg = f"Gaia query failed. cone_error={cone_err!s}" if cone_err else "Gaia query failed."
             raise HTTPException(status_code=502, detail=f"{msg}; adql_error={e2!s}")
 
-    # 4) If cone path returned more rows than requested limit>0, trim client side
     if tbl is not None and limit > 0 and len(tbl) > limit:
         tbl = tbl[:limit]
 
@@ -309,20 +356,28 @@ def gaia_cone(
         "source_id", "ra", "dec", "parallax", "pmra", "pmdec",
         "phot_g_mean_mag", "bp_rp", "ruwe", "phot_variable_flag",
     ]
-    # IMPORTANT: do not pass 0 here; None means "no trim"
     rows = table_to_records_astropy(tbl, keep=keep, limit=None)
 
-    payload = {
+    return JSONResponse({
         "target": {"name": name, "ra": float(coord.ra.deg), "dec": float(coord.dec.deg)},
         "radius_arcmin": float(radius_arcmin),
         "count": int(len(rows)),
-        "stars": rows,
-    }
-    # deep-sanitize only the nested parts (count is a plain int already)
-    safe = {
-        "target": deep_sanitize(payload["target"]),
-        "radius_arcmin": payload["radius_arcmin"],
-        "count": payload["count"],
-        "stars": deep_sanitize(payload["stars"]),
-    }
-    return JSONResponse(safe)
+        "stars": deep_sanitize(rows),
+    })
+
+def resolve_target_local(name: str):
+    """
+    Try to resolve a target name from the local curated list.
+    Returns (ra, dec) in degrees or None if not found.
+    """
+    from math import isfinite
+    n = name.strip().lower().replace("_", " ").replace("-", " ")
+    for t in CURATED_TARGETS:
+        names = [t.get("name", ""), *t.get("aka", [])]
+        for nm in names:
+            if nm and n == nm.strip().lower().replace("_", " ").replace("-", " "):
+                ra, dec = t.get("ra"), t.get("dec")
+                if isfinite(ra) and isfinite(dec):
+                    return ra, dec
+    return None
+

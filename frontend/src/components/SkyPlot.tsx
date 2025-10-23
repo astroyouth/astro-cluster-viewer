@@ -1,81 +1,91 @@
-import React from 'react';
-import type { GaiaConeResponse, StarRow } from '../types';
+import React, { useEffect, useRef } from 'react';
+import type { StarRow } from '../types';
+import type { FiltersState } from '../hooks/useFilters';
+import { plotStyles } from '../styles/plotStyles';
 
 type Props = {
-  data: GaiaConeResponse;
-  fovArcmin: number; // radius (matches backend request)
-  width?: number;
-  height?: number;
+  stars: StarRow[];
+  filters: FiltersState;
+  center: { ra: number; dec: number };
+  fovArcmin: number;
+  targetName: string;
 };
 
-export default function SkyPlot({ data, fovArcmin, width = 520, height = 520 }: Props) {
-  const cx = width / 2;
-  const cy = height / 2;
-  const radiusPx = Math.min(cx, cy) - 8; // padding
+export default function SkyPlot({ stars, filters, center, fovArcmin, targetName }: Props) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const ra0 = data.target.ra * (Math.PI / 180);
-  const dec0 = data.target.dec * (Math.PI / 180);
-  const cosDec0 = Math.cos(dec0);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
-  // scale: arcmin -> pixels
-  const scale = (arcmin: number) => (arcmin / fovArcmin) * radiusPx;
+    const width = (canvas.width = canvas.clientWidth);
+    const height = (canvas.height = canvas.clientHeight);
+    const style = plotStyles.sky[filters.styleMode];
 
-  // Map a star to x,y (pixels) from center
-  function project(s: StarRow) {
-    const ra = typeof s.ra === 'number' ? (s.ra * Math.PI) / 180 : NaN;
-    const dec = typeof s.dec === 'number' ? (s.dec * Math.PI) / 180 : NaN;
-    if (!Number.isFinite(ra) || !Number.isFinite(dec)) return null;
+    ctx.fillStyle = style.background;
+    ctx.fillRect(0, 0, width, height);
 
-    const dx_arcmin = ((ra - ra0) * cosDec0) * (180 / Math.PI) * 60;
-    const dy_arcmin = (dec - dec0) * (180 / Math.PI) * 60;
+    const r = Math.min(width, height) / 2 - 5;
+    const scale = r / (fovArcmin / 60);
+    const cx = width / 2;
+    const cy = height / 2;
 
-    const x = cx + scale(dx_arcmin);
-    const y = cy - scale(dy_arcmin); // invert y so +Dec is up
-    // Cull points outside the circle
-    const dx = x - cx, dy = y - cy;
-    if (dx * dx + dy * dy > radiusPx * radiusPx) return null;
-    return { x, y };
-  }
+    // Border circle
+    ctx.strokeStyle = style.borderColor;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, 2 * Math.PI);
+    ctx.stroke();
 
-  // approximate visual magnitude to radius (smaller for fainter)
-    function magToRadius(g?: number): number {
-    if (typeof g !== 'number' || !Number.isFinite(g)) return 1.5;
-    const r = 3.5 - (g - 8) * 0.25;   // safe now
-    return Math.min(4, Math.max(0.6, r));
+    // Draw all stars
+    for (const s of stars) {
+      if (s.ra == null || s.dec == null) continue;
+      const dx = (s.ra - center.ra) * Math.cos(center.dec * Math.PI / 180);
+      const dy = (s.dec - center.dec);
+      const x = cx + dx * scale;
+      const y = cy - dy * scale;
+
+      const color = style.starColorFunc(s.bp_rp ?? 1.0);
+      const size = style.starSizeFunc(s.phot_g_mean_mag ?? 18);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x, y, size, 0, 2 * Math.PI);
+      ctx.fill();
     }
 
+    // Overlay variable stars as purple “×”
+    if (filters.showVariables) {
+      ctx.strokeStyle = '#cc66ff';
+      ctx.lineWidth = 1.2;
+      for (const s of stars) {
+        if (s.phot_variable_flag !== 'VARIABLE') continue;
+        if (s.ra == null || s.dec == null) continue;
 
-  // crude color from BP-RP
-  function colorFromBpRp(c?: number | null) {
-    if (c == null || !Number.isFinite(c)) return '#ddddff';
-    if (c < 0.0) return '#aaccff';
-    if (c < 0.5) return '#bbd5ff';
-    if (c < 1.0) return '#f0f0ff';
-    if (c < 1.5) return '#ffe0b0';
-    if (c < 2.0) return '#ffc89a';
-    return '#ffb080';
-  }
+        const dx = (s.ra - center.ra) * Math.cos(center.dec * Math.PI / 180);
+        const dy = (s.dec - center.dec);
+        const x = cx + dx * scale;
+        const y = cy - dy * scale;
+
+        ctx.beginPath();
+        ctx.moveTo(x - 3, y - 3);
+        ctx.lineTo(x + 3, y + 3);
+        ctx.moveTo(x - 3, y + 3);
+        ctx.lineTo(x + 3, y - 3);
+        ctx.stroke();
+      }
+    }
+
+    // Labels
+    ctx.fillStyle = '#eee';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText(`FoV ${fovArcmin.toFixed(1)}′ — ${targetName}`, 12, 20);
+  }, [stars, filters, center, fovArcmin, targetName]);
 
   return (
-    <svg width={width} height={height} style={{ borderRadius: 12, background: '#0b0b0b', border: '1px solid #222' }}>
-      {/* FoV circle */}
-      <circle cx={cx} cy={cy} r={radiusPx} fill="#050505" stroke="#444" />
-      {/* Minor reticle */}
-      <line x1={cx - 6} y1={cy} x2={cx + 6} y2={cy} stroke="#333" />
-      <line x1={cx} y1={cy - 6} x2={cx} y2={cy + 6} stroke="#333" />
-
-      {data.stars.map((s, i) => {
-        const p = project(s);
-        if (!p) return null;
-        const r = magToRadius(s.phot_g_mean_mag as number | undefined);
-        const fill = colorFromBpRp(s.bp_rp as number | null);
-        return <circle key={(s.source_id ?? i).toString()} cx={p.x} cy={p.y} r={r} fill={fill} />;
-      })}
-
-      {/* FoV label */}
-      <text x={cx} y={height - 8} textAnchor="middle" fontSize={12} fill="#aaa">
-        FoV radius {fovArcmin.toFixed(1)}′
-      </text>
-    </svg>
+    <div style={{ background: '#111', borderRadius: 10, padding: 6 }}>
+      <canvas ref={canvasRef} style={{ width: '100%', height: 400 }} />
+    </div>
   );
 }

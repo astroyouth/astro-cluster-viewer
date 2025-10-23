@@ -1,290 +1,169 @@
-# React + TypeScript + Vite
+# 🌌 Gaia Cluster Visualizer
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+An interactive **React + TypeScript + Vite** web application for exploring **Gaia DR3** stellar fields, visualizing open or globular clusters, and interactively filtering likely members.
 
-Currently, two official plugins are available:
+---
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## 🚀 Quick Start
 
-## Expanding the ESLint configuration
+### 🧩 Requirements
+- Node ≥ 18  
+- npm ≥ 9  
+- (optional) Docker ≥ 24
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+### 💻 Local Development
 
-```js
-export default tseslint.config([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+```bash
+# 1. Clone repository
+git clone https://github.com/yourusername/gaia-cluster-viewer.git
+cd gaia-cluster-viewer
 
-      // Remove tseslint.configs.recommended and replace with this
-      ...tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      ...tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      ...tseslint.configs.stylisticTypeChecked,
+# 2. Install dependencies
+npm install
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+# 3. Run the dev server
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+App will be available at **http://localhost:5173**
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+### 🐳 Using Docker (recommended for production)
 
-export default tseslint.config([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+docker compose up --build
 ```
 
-Filtering & Membership (Gaia DR3)
-This app offers a practical set of filters to reduce foreground/background contamination and isolate likely cluster members using only Gaia DR3 columns returned by the query.
+Frontend runs on port 5173, backend API (FastAPI) on port 8000.  
+To rebuild after code changes:
 
-1) Quality cuts
-RUWE ≤ x (default 1.4): keeps well-behaved Gaia astrometric solutions.
+```bash
+docker compose down
+docker compose up --build
+```
 
-visibility_periods_used ≥ n (default 8): ensures enough observing epochs.
+---
 
-Exclude duplicated_source (default on): removes potential duplicates.
+## 🧮 Gaia DR3 Filtering & Membership
 
-Optional: G ≤ 21 (default 21) and BP–RP range (default −0.5…3.5) to trim extreme/noisy photometry.
+This app isolates probable cluster members using Gaia DR3 astrometric and photometric parameters.
 
-2) Kinematic selection (robust, cluster-agnostic)
-We estimate the cluster’s kinematic centroid from stars inside an inner core (default 2′ radius), then apply an elliptical cut in (pmRA*, pmDec[, parallax]) space.
+### 1️⃣ Quality Cuts
 
-Let the medians in the core be 
-𝜋
-~
-,
-𝜇
-~
-𝛼
-∗
-,
-𝜇
-~
-𝛿
-π
-~
- , 
-μ
-~
-​
-  
-α∗
-​
- , 
-μ
-~
-​
-  
-δ
-​
-  and the robust scales (MAD or std) be 
-𝜎
-𝜋
-,
-𝜎
-𝜇
-𝛼
-∗
-,
-𝜎
-𝜇
-𝛿
-σ 
-π
-​
- ,σ 
-μα∗
-​
- ,σ 
-μδ
-​
- . We keep stars with:
+| Filter | Default | Description |
+|:--|:--:|:--|
+| **RUWE ≤ 1.4** | ✅ | Keeps well-behaved astrometric fits |
+| **visibility_periods_used ≥ 8** | ✅ | Ensures sufficient observation epochs |
+| **Exclude duplicated_source** | ✅ | Removes duplicates |
+| **G ≤ 21.0**, **BP–RP ∈ [−0.5, 3.5]** |  | Removes noisy/extreme photometry |
 
-(
-𝜋
-−
-𝜋
-~
-𝜎
-𝜋
-)
-2
- 
-(
-optional
-)
+---
+
+### 2️⃣ Kinematic Selection
+
+The cluster centroid in proper-motion (+ parallax) space is estimated from stars within the *inner core radius* (default 2′), then an elliptical 3D cut is applied:
+
+$$
+\left(\frac{\varpi - \tilde{\varpi}}{\sigma_\varpi}\right)^2
 +
-(
-𝜇
-𝛼
-∗
-−
-𝜇
-~
-𝛼
-∗
-𝜎
-𝜇
-𝛼
-∗
-)
-2
+\left(\frac{\mu_{\alpha*} - \tilde{\mu}_{\alpha*}}{\sigma_{\mu_{\alpha*}}}\right)^2
 +
-(
-𝜇
-𝛿
-−
-𝑡
-𝑖
-𝑙
-𝑑
-𝑒
-𝜇
-𝛿
-𝜎
-𝜇
-𝛿
-)
-2
-≤
-𝑘
-2
-,
-( 
-σ 
-π
-​
- 
-π− 
-π
-~
- 
-​
- ) 
-2
-  (optional)+( 
-σ 
-μα∗
-​
- 
-μ 
-α∗
-​
- − 
-μ
-~
-​
-  
-α∗
-​
- 
-​
- ) 
-2
- +( 
-σ 
-μδ
-​
- 
-μ 
-δ
-​
- −tildeμ 
-δ
-​
- 
-​
- ) 
-2
- ≤k 
-2
- ,
-where 
-𝑘
-k is the kinematic threshold (default 3.0σ, adjustable 1–6).
-Enable/disable the parallax term via the “Use parallax” toggle.
+\left(\frac{\mu_\delta - \tilde{\mu}_\delta}{\sigma_{\mu_\delta}}\right)^2
+\le k^2
+$$
 
-3) Radial velocity (optional)
-If available, we keep stars with 
-∣
-𝑣
-𝑟
-−
-𝑣
-𝑟
-,
-center
-∣
-≤
-Δ
-𝑣
-∣v 
-r
-​
- −v 
-r,center
-​
- ∣≤Δv (defaults center=median, half-width=15 km s⁻¹).
+Where:
 
-4) Geometry
-Filters are applied within the requested FoV radius around the target. An “inner core” radius sets the region used to estimate the kinematic centroid.
+- \( \tilde{\mu}_{\alpha*}, \tilde{\mu}_\delta, \tilde{\varpi} \) are median values of inner-core stars  
+- \( \sigma \) are robust scales (IQR / 1.349 or std)  
+- \( k \) is the kinematic threshold (default **3.0**)
 
-5) Modes: Live vs Apply
-Live (default): the sky plot and HR diagram re-render dynamically as you move sliders (debounced ~150 ms).
+Enable or disable the parallax term with **Use parallax**.
 
-Apply: edit values freely; nothing updates until you click Apply filters—useful for very large datasets.
+---
 
-Recommended defaults (non-astronomer friendly)
-RUWE ≤ 1.4
+### 3️⃣ Radial Velocity (optional)
 
-visibility_periods_used ≥ 8
+$$
+|v_r - v_{r, \text{center}}| \le \Delta v
+$$
 
-exclude duplicated_source: on
+(default ±15 km/s).
 
-G ≤ 21.0
+---
 
-BP–RP in [−0.5, 3.5]
+### 4️⃣ Geometry & Modes
 
-Inner core radius = 2.0′
+- **Field of View (FoV):** defines the spatial extent of the query  
+- **Inner Core Radius:** defines the centroid region only  
+- **Live Mode:** dynamic updates while adjusting sliders  
+- **Apply Mode:** manual updates for large datasets
 
-Kinematic threshold k = 3.0
+---
 
-Use parallax in kinematic cut: on
+## 🎨 Plot Styles
 
-Radial velocity window: off (enable only if many RVs present)
+Two visual styles are available for both plots:
 
-Tip: If the plot still looks “fieldy,” try k = 2.5 and reduce the FoV. If you’re losing genuine members (too sparse), loosen to k = 4 and/or expand the inner core to 3′.
+| Mode | Description |
+|:--|:--|
+| **Modern** | High-contrast, uniform symbols, orange–cyan colour scheme |
+| **Classic** | Realistic astronomical palette: <br>• Star size ∝ brightness (G mag) <br>• Colour ≈ spectral type using the *jet* colormap |
+
+Switch between modes via the **Style** dropdown in the Filters panel.
+
+---
+
+## ✨ Controls Overview
+
+- 🧮 **Filter Controls** – adjustable thresholds for RUWE, colour range, and kinematic cut  
+- 🌠 **Show Variable Stars** – mark variable sources with a purple ×  
+- 🎨 **Style Mode** – toggle between Modern and Classic  
+- 📊 **Collapsible Filters Panel** – keep the UI clean when exploring data
+
+---
+
+## 🧰 Project Structure
+
+```
+src/
+ ├── components/
+ │   ├── FiltersPanel.tsx
+ │   ├── SkyPlot.tsx
+ │   ├── HRDiagram.tsx
+ │   ├── styles/
+ │   │   ├── skyStyles.ts
+ │   │   └── hrStyles.ts
+ │   └── Info.tsx
+ ├── hooks/
+ │   └── useFilters.ts
+ ├── types/
+ │   └── index.ts
+ ├── App.tsx
+ └── main.tsx
+```
+
+---
+
+## ⚙️ Environment Variables
+
+Create a `.env` file:
+
+```bash
+VITE_API_BASE=http://localhost:8000/api
+```
+
+---
+
+## 🧑‍🔬 Tips
+
+- Start with a moderate FoV (10–20′)
+- If plots look noisy: lower `kSigma` or reduce FoV
+- If losing members: increase `kSigma` or inner-core radius
+- Compare **Classic** and **Modern** to reveal structure vs. realism
+
+---
+
+## 📜 License
+
+MIT © 2025 Your Name or Organization  
+Built with ❤️ using React, Vite, and TypeScript.

@@ -11,10 +11,11 @@ type SuggestItem = {
 type Props = {
   value: string;
   onChange?: (v: string) => void;
-  onSelect?: (v: string) => void; // called only with non-empty trimmed values
+  onSelect?: (v: string | SuggestItem) => void; // allow string or object
+  onSubmit?: () => void;
   placeholder?: string;
   disabled?: boolean;
-  backendBase?: string; // optional override; otherwise uses VITE_BACKEND_URL or localhost
+  backendBase?: string;
 };
 
 const BACKEND = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000';
@@ -23,6 +24,7 @@ export default function TargetPicker({
   value,
   onChange,
   onSelect,
+  onSubmit,
   placeholder = 'Search target (e.g., M13, NGC 6205, 47 Tuc)',
   disabled = false,
   backendBase,
@@ -68,22 +70,23 @@ export default function TargetPicker({
   }, []);
 
   // pick item
-  function choose(name: string) {
-    const clean = name.trim();
-    if (!clean) return; // never pass empty
-    onChange?.(clean);
-    onSelect?.(clean);
-    setQuery(clean);
-    setOpen(false);
-  }
+function choose(item: SuggestItem | string) {
+  const clean = typeof item === 'string' ? item.trim() : item.name.trim();
+  if (!clean) return;
+  onChange?.(clean);
+  onSelect?.(item);
+  setQuery(clean);
+  setOpen(false);
+}
 
-  // keyboard nav
+
+  // keyboard navigation
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       setOpen(true);
       return;
     }
-    if (!open) return;
+
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setHighlight((h) => Math.min(h + 1, remote.length - 1));
@@ -91,16 +94,18 @@ export default function TargetPicker({
       e.preventDefault();
       setHighlight((h) => Math.max(h - 1, 0));
     } else if (e.key === 'Enter') {
+      e.preventDefault();
       if (highlight >= 0 && highlight < remote.length) {
-        e.preventDefault();
         choose(remote[highlight].name);
+      } else {
+        // ✅ Call the parent onSubmit handler when Enter pressed with no highlight
+        onSubmit?.();
       }
     } else if (e.key === 'Escape') {
       setOpen(false);
     }
   }
 
-  // render list
   const items = useMemo(() => remote.slice(0, 20), [remote]);
 
   return (
@@ -153,7 +158,7 @@ export default function TargetPicker({
                 key={`${s.name}-${i}`}
                 onMouseEnter={() => setHighlight(i)}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => choose(s.name)}
+                onClick={() => choose(s)}
                 style={{
                   padding: '8px 10px',
                   cursor: 'pointer',

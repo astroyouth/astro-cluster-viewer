@@ -27,6 +27,17 @@ export type FiltersState = {
   useRV: boolean;
   rvCenter?: number;       // km/s
   rvHalfWidth: number;     // km/s
+
+  // make colour double ended slider
+  
+  bprpMin: number;  
+  bprpMax: number;  
+
+  // display toggles
+  showVariables: boolean;  // show variable stars (purple X)
+  // display style
+  styleMode: 'classic' | 'modern';
+
 };
 
 export const defaultFilters: FiltersState = {
@@ -48,6 +59,13 @@ export const defaultFilters: FiltersState = {
   useRV: false,
   rvCenter: undefined,
   rvHalfWidth: 15,
+
+  bprpMin: -0.5,
+  bprpMax: 3.5,
+
+  showVariables: false,
+  styleMode: 'modern',
+
 };
 
 export type FilterStats = {
@@ -80,7 +98,13 @@ export function useFilters() {
       if (filters.excludeDuplicates && s.duplicated_source === true) return false;
 
       // RUWE (only if present)
-      if (isFiniteSafe(s.ruwe) && !lteFinite(s.ruwe, filters.ruweMax)) return false;
+      // BP–RP double slider range
+      if (
+        isFiniteSafe(s.bp_rp) &&
+        (s.bp_rp < filters.bprpMin || s.bp_rp > filters.bprpMax)
+      )
+        return false;
+
 
       // visibility periods (only if present)
       if (
